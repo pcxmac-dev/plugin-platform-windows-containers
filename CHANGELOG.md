@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.3.4 (2026-12-01)
+
+What it needs of a machine, said for the platform (Monday list item 19, part two; the user, 2026-11-18: a plugin whose
+needs this machine cannot meet is not shown in the list on the left). `NEEDS` (liminal-libs 1.103.0's `needs`, read
+by name and never called): Windows ("Windows containers are Windows' own", as `not_for_here()` says elsewhere) and an
+edition whose Windows Features list Containers or Windows Sandbox, required. The rest are parts, each said unavailable
+on its own while the plugin stays: the Microsoft-Hyper-V feature and Windows' hypervisor (Hyper-V isolation, and
+Windows Sandbox), Windows Sandbox's own requirements from Microsoft's "Install Windows Sandbox" (AMD64, or Arm64 from
+Windows 11 22H2; virtualization on in the BIOS or UEFI; 4 GB of memory; 1 GB free; its two cores left out, which
+Windows 11 needs itself), and the internet for image pulls. Its engine, vmcompute, hns and the pipe's rights stay its
+validity.
+
+A platform that judges needs then leaves it out of its list while both features are off, as on this PC on 2026-11-26
+(red: "turn it on in Windows Features", the plan's decision 18), and on Windows Home and on a Linux (shaded on
+Connections' Plugins tab: nothing changes it there). A Windows Server, whose features are roles, is never hidden:
+judged by the plugin's own status as before. A service plugin asking it while it is out of the list gets the
+platform's refusal, as for a plugin not valid today. Its base's rows are read through `getattr` alone, so an older
+library loads it as before, and the floor stays at liminal-libs 1.95.0.
+
+- Made as 0.3.2 on 0.3.1 (2026-11-26) and carried onto 0.3.3: main's own 0.3.2 and 0.3.3 came first, so it is 0.3.4.
+  Nothing in it changed.
+- Tests: `tests/test_needs.py`: the getattr idiom by ast, its nine rows and their words, `not_for_here()` agreeing
+  with its Windows row, the library's own check of them, and their judgement against the library's recorded machines
+  (the features on; this PC with both off; Windows 11 Home; Windows Server; little memory and room; every Linux).
+
 ## 0.3.3 (2026-11-30, provisional)
 
 The user's answer of 2026-11-30 to what NL 6 left open ("Keep it until answered"), on liminal-libs 1.111.1. Needs

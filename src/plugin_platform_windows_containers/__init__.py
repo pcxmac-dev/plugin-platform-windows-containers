@@ -49,7 +49,7 @@ from . import scripts, services, wsb
 from .engines import (CONTAINER_ID, Container, Engine, compute_systems, containerd_engine, denied_words, docker_engine, json_doc,
                       native, runs_here, server_name, short, words)
 
-__version__ = "0.3.3"
+__version__ = "0.3.4"
 READ_S = 10.0  # what was read is kept this long: the page's status, the tray's presence and a hook's look share it
 ON, OFF, ABSENT = 1, 2, 3  # Win32_OptionalFeature.InstallState
 CONTAINERS, SANDBOX, HYPERV = "Containers", "Containers-DisposableClientVM", "Microsoft-Hyper-V"
@@ -329,6 +329,23 @@ class WindowsContainersPlugin(ContainerHost):
     READ_HOOKS = ("engines", "containers", "images", "sandboxes")  # its own reads, declared (0.3.0) beside the base's
     # its own changes, from its page alone (0.3.0; the networking design's §8.1, N1 a): no other plugin asks them
     PAGE_ONLY_HOOKS = ("start_container", "stop_container", "remove_container", "launch_sandbox", "stop_sandbox")
+    # What it needs of a machine (0.3.4; liminal_libs.needs, 1.103.0, read by name and never called): Windows, and an
+    # edition whose Windows Features list Containers or Windows Sandbox, required; the rest parts, each said unavailable
+    # on its own: Hyper-V isolation, Windows Sandbox's own requirements (Microsoft's "Install Windows Sandbox", read
+    # 2026-11-24; its two cores left out, which Windows 11 needs itself) and image pulls. Its engine, vmcompute, hns and
+    # the pipe's rights stay its validity. Its base's rows are read through getattr alone, so a library before 1.103.0
+    # loads it as before.
+    NEEDS = (*getattr(ContainerHost, "NEEDS", ()),
+             ("kernel", "windows", "required", "Windows containers are Windows' own"),
+             ("windows.feature", "Containers|Containers-DisposableClientVM", "required",
+              "an edition whose Windows Features list either (Containers, Windows Sandbox)"),
+             ("windows.feature", "Microsoft-Hyper-V", "part", "Hyper-V isolation"),
+             ("virtualization", "hypervisor", "part", "Hyper-V isolation and Windows Sandbox"),
+             ("architecture", "x86-64|arm64", "part", "Windows Sandbox: AMD64, or Arm64 from Windows 11 22H2"),
+             ("virtualization", "firmware", "part", "Windows Sandbox: virtualization on in the BIOS or UEFI"),
+             ("memory", ">= 4 GiB", "part", "Windows Sandbox: at least 4 GB of memory"),
+             ("disk", ">= 1 GiB", "part", "Windows Sandbox: at least 1 GB free"),
+             ("internet", "yes", "part", "image pulls"))
 
     def __init__(self, powershell: PowerShell | None = None, system: str | None = None, env=None, clock=None,
                  folder: Path | None = None, exists=None, service_runner=None, streamer=None,

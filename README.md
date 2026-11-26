@@ -134,6 +134,15 @@ one's parts and commands, those the plugin uses first and the rest after them:
 containerd, Windows Sandbox, how long ago. `LIMINAL_VENDOR_PAGES=1 pytest tests/test_apis.py` checks that every address
 on the cards still answers.
 
+## What it needs of a machine
+
+Since 0.3.4 it says so in `NEEDS` (liminal-libs 1.103.0's `needs`): Windows, and an edition whose Windows Features
+list Containers or Windows Sandbox, required; Hyper-V isolation (the feature and Windows' hypervisor), Windows
+Sandbox's own requirements (AMD64 or Arm64, virtualization on in the firmware, 4 GB of memory, 1 GB free) and the
+internet for image pulls, each a part. A platform that judges needs leaves it out of its list while both features
+are off, saying how to turn them on, and where Windows has neither; a Windows Server, whose features are roles, is
+never hidden.
+
 ## From the command line
 
 ```

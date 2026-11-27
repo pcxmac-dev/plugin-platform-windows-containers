@@ -165,7 +165,8 @@ DOCKER_ON_WINDOWS = Api(
              "a throwaway container made and started (POST /containers/create, then start)", "Containers",
              docs=_CLI + "container/run/", writes=True,
              used=("a service's update: its volumes backed up through its own image's tar.exe first; a rollback's backup "
-                   "put back (emptied by the image's PowerShell, then tar.exe), inside the approved plan's work alone")),
+                   "put back (0.3.2: unpacked by tar.exe beside what the volume holds, read from its file by docker.exe "
+                   "itself, then swapped in by the image's PowerShell), inside the approved plan's work alone")),
         Call("docker -H PIPE pull IMAGE@DIGEST", "an image pulled (POST /images/create)", "Images", docs=_CLI + "image/pull/",
              writes=True, used="a service's pinned image, by its digest, inside its approved plan's work"),
         Call("docker -H PIPE exec NAME cmd /S /C type PATH", "a command run in a running container", "Exec",

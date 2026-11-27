@@ -1,5 +1,56 @@
 # Changelog
 
+## 0.3.2 (2026-11-27)
+
+One finding of the review of 2026-11-26 (item 14; plugins-os-ai P2-3), a P2. No new requirement.
+
+- **A rollback's backup is put back beside what the volume holds** (`services.py`: `WindowsRuntime.restore`). It read
+  the whole tar into the platform (`read_bytes`, held again by the pipe to docker.exe), then emptied the volume
+  (`Get-ChildItem C:\v | Remove-Item`), and only then unpacked: a tar.exe that failed or ran out of its hour, a stream
+  cut on its way or a platform out of memory left the service's volume empty, with nothing saying so. Now:
+  - the tar is checked whole on this machine before the engine is asked anything (`whole_tar`: its headers alone are
+    read, one kept at a time: every entry's bytes there, the archive's end after the last);
+  - docker.exe reads it from its file itself (`source`, through `service_run`, the plugin's `_service_command` and the
+    runtime's `_fed`): nothing of it is held here;
+  - the image's PowerShell makes an empty folder inside the volume (`PREPARE`: `.liminal-restore`), the image's tar.exe
+    unpacks into it, and what an unpack that failed left there is removed (`CLEAN`);
+  - only then does `SWAP` look for the backup's last entry there (tar.exe ends well on a stream cut between two
+    entries too), set what the volume holds aside by renames (`.liminal-old.N`, each put back if one cannot be), move
+    the backup's entries up, and delete the old, last.
+
+  Every failure before the swap ends with "the volume was left as it was", tar.exe's or docker's own words before it;
+  one during the swap says where the backup and what the volume held are; one whose own words did not come (a
+  docker.exe that never answered) says that it cannot be said. What could not be deleted of the old at the end is said
+  on the work's lines, and the restore stands. It needs room for both.
+- **A backup is kept only whole** (`WindowsRuntime.backup`): the tar is checked with `whole_tar` once tar.exe ended. One
+  that is not whole, or whose tar.exe failed, is deleted, and the update stops, in words, before anything of the
+  service is touched (it was kept as the backup, and `0` bytes were said for one that was not there).
+- **The three scripts** are one line each with single quotes alone (nothing of them depends on how a command line
+  carries a line break or a double quote), every path `\\?\C:\v\...` (no length refuses it), a failure one line on
+  their errors.
+
+Not this plugin's to change, said to the library: the same restore in its `machines/dockerruntime.py`; a failed backup
+leaves its dated folder, which a later rollback takes for the latest; a rollback names the previous part back before it
+puts the data back, so one whose restore fails cannot be asked again.
+
+Tests: a backup put back from its file (no bytes handed over, the three steps and their commands, the volume as the
+backup had it); each failure before the swap (a stream cut inside an entry and between two, no room, an entry that
+cannot be set aside, a container that does not start, a docker.exe that never answers): the volume as it was, in
+those words, what was unpacked removed; what could not be removed said, and removed by the next restore; a swap whose
+own words did not come never said to have left the volume as it was; what it says while it ends well on the work's
+lines; a backup not whole on this machine never put back, the engine not asked; a backup cut short not kept, the
+service as it was; the scripts' text and their order; a tar found whole from its headers alone (what is read is
+counted, nothing of it kept), each way of being cut refused; the last entry as the swap is told it; the runner handing
+a file to docker.exe and closing it. Each part taken out once fails one of them (31 of 31). The scripts were run once by
+hand with this PC's Windows PowerShell 5.1 and tar.exe (bsdtar 3.8.9) over scratch folders standing for `C:\v` (no test
+starts a process): a whole backup over a changed volume (read-only, hidden and system files, a path of more than 260
+characters, names with spaces and brackets), a stream cut inside an entry and between two, an earlier restore's
+leftovers in the volume and in the backup, an empty volume, an empty backup, a file of the volume held open (nothing
+set aside, the volume as it was). Not tried: a Windows container (no engine was asked), an image's own tar.exe and
+PowerShell, a volume without room; this PC has long paths on (LongPathsEnabled 1), so `\\?\` was not seen to matter.
+Seen by the way: this PC's tar.exe ends with an access violation (0xC0000005) on a name with characters outside its
+ANSI code page (CJK, Greek); a backup of such a volume then fails, and the update stops with nothing kept.
+
 ## 0.3.1 (2026-11-25)
 
 On liminal-libs 1.95.0's hooks (SERVICE-INTERFACE.md §9.2); needs liminal-libs>=1.95.0.

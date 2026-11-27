@@ -22,7 +22,12 @@ own pipe, with what Windows containers do otherwise.
   meant for this PC alone is published on every address too ("differs", said), and Windows Firewall decides who
   reaches it.
 - **Backups and files** through the image's own tar.exe and cmd (Server Core and Nano Server have both); a rollback's
-  emptying of a volume through the image's PowerShell (Server Core's)."""
+  swap of a volume's files through the image's PowerShell (Server Core's).
+- **A backup is put back beside what the volume holds** (0.3.2; the review of 2026-11-26): the tar is checked whole on
+  this machine first (`whole_tar`: its headers alone are read), docker.exe reads it from its file itself (nothing of it
+  is held here), tar.exe unpacks it into a folder of its own inside the volume (`.liminal-restore`), and only once it
+  is whole there are the volume's files set aside by renames (`.liminal-old.N`), the backup's moved up, and the old
+  deleted, last. Until the swap every failure leaves the volume as it was, and says so. It needs room for both."""
 from __future__ import annotations
 
 import io
@@ -66,6 +71,89 @@ TAR_ENTRY = "tar"  # Windows' own tar.exe (bsdtar, in System32 since build 17063
 WIN_PATH = re.compile(r"^[A-Za-z]:[\\/]")
 WATCH_S = 0.25
 
+# -- a backup put back (0.3.2; the review of 2026-11-26, plugins-os-ai P2-3) ----------------------------------------------
+VOLUME_AT = "C:\\v"  # where a throwaway container of the service's own image mounts the volume
+STAGE = ".liminal-restore"  # the folder inside the volume a backup is unpacked into, beside what the volume holds
+ASIDE = ".liminal-old"  # .liminal-old.N: what the volume held, set aside by renames while the backup is moved up
+LAST_ENV = "LIMINAL_RESTORE_LAST"  # the backup's last entry as a path under STAGE: there once the whole stream came
+BLOCK = 512  # a tar's block
+NAME_MOST = 1000  # characters of an entry's path named to the swap at most
+KEPT = "the volume was left as it was"
+NOT_UNPACKED = ("the backup could not be unpacked beside what the volume holds (it was cut on its way, or there is no "
+                "room for both)")
+UNSURE = ("this was while the backup was being moved into place, so the volume may hold the backup, what it held before "
+          "(in .liminal-old.N), or part of each")
+# The image's PowerShell (Windows PowerShell 5.1, Server Core's) runs each script below as one -Command argument of a
+# throwaway container, the volume at C:\v. Each is one line of whole statements with single quotes alone, so nothing of
+# it depends on how a command line carries a line break or a double quote; every path is \\?\C:\v\..., which no
+# length refuses; a failure is one line on its errors and exit 1. Only SWAP touches what the volume holds.
+# PREPARE: an empty folder to unpack into (what an earlier restore left in it goes first: it was never the volume's).
+PREPARE = "; ".join((
+    r"$ErrorActionPreference = 'Stop'",
+    r"$s = '\\?\C:\v\.liminal-restore'",
+    r"try { if ([IO.Directory]::Exists($s) -or [IO.File]::Exists($s)) { Remove-Item -LiteralPath $s -Recurse -Force }; "
+    r"[void][IO.Directory]::CreateDirectory($s) } "
+    r"catch { [Console]::Error.WriteLine('the folder a backup is unpacked into (.liminal-restore) could not be made "
+    r"ready (' + $_.Exception.GetBaseException().Message + '): the volume was left as it was'); exit 1 }",
+    r"exit 0",
+))
+# CLEAN: what an unpack that failed left in that folder, removed (the volume's own files are never named).
+CLEAN = "; ".join((
+    r"$s = '\\?\C:\v\.liminal-restore'",
+    r"if ([IO.Directory]::Exists($s) -or [IO.File]::Exists($s)) "
+    r"{ Remove-Item -LiteralPath $s -Recurse -Force -ErrorAction SilentlyContinue }",
+    r"if ([IO.Directory]::Exists($s) -or [IO.File]::Exists($s)) { [Console]::Error.WriteLine('what was unpacked of the "
+    r"backup could not all be removed: it is in .liminal-restore, which the next restore removes first'); exit 1 }",
+    r"exit 0",
+))
+# SWAP, in this order: (1) the backup's last entry is looked for in the folder it was unpacked into (tar.exe ends well
+# on a stream cut between two entries too); (2) what a backup took along of an earlier restore's leftovers is dropped
+# from it; (3) what the volume holds is set aside by renames into a new .liminal-old.N, each put back if one cannot be;
+# (4) the backup's entries are moved up by renames; (5) what was set aside is deleted, last: a failure there is said
+# and the restore stands. Before (3) nothing of the volume has changed, and (3) undoes itself when it cannot finish:
+# every refusal up to there says that the volume was left as it was.
+SWAP = "; ".join((
+    r"$ErrorActionPreference = 'Stop'",
+    r"$v = '\\?\C:\v'",
+    r"$s = $v + '\.liminal-restore'",
+    r"$kept = ': the volume was left as it was'",
+    r"function Say($w) { [Console]::Error.WriteLine($w) }",
+    r"function Fail($w) { Say $w; exit 1 }",
+    r"function There($p) { [IO.Directory]::Exists($p) -or [IO.File]::Exists($p) }",
+    r"function Drop($p) { if (There $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue } }",
+    r"if (-not [IO.Directory]::Exists($s)) { Fail ('the backup is not unpacked beside what the volume holds "
+    r"(.liminal-restore is not there)' + $kept) }",
+    r"$last = $env:LIMINAL_RESTORE_LAST",
+    r"if ($last -and -not (There ($s + '\' + $last))) { Drop $s; Fail ('the backup did not arrive whole (its last entry "
+    r"is missing)' + $kept) }",
+    r"try { foreach ($e in [IO.Directory]::GetFileSystemEntries($s)) { $name = [IO.Path]::GetFileName($e); "
+    r"if ($name -eq '.liminal-restore' -or $name -like '.liminal-old.*') "
+    r"{ Remove-Item -LiteralPath $e -Recurse -Force } } } "
+    r"catch { $why = $_.Exception.GetBaseException().Message; Drop $s; "
+    r"Fail ('the unpacked backup could not be made ready (' + $why + ')' + $kept) }",
+    r"$n = 0",
+    r"while (There ($v + '\.liminal-old.' + $n)) { $n++ }",
+    r"$on = '.liminal-old.' + $n",
+    r"$o = $v + '\' + $on",
+    r"$moved = New-Object System.Collections.ArrayList",
+    r"try { [void][IO.Directory]::CreateDirectory($o); foreach ($e in [IO.Directory]::GetFileSystemEntries($v)) { "
+    r"$name = [IO.Path]::GetFileName($e); if ($name -eq '.liminal-restore' -or $name -eq $on) { continue }; "
+    r"[IO.Directory]::Move($e, $o + '\' + $name); [void]$moved.Add($name) } } "
+    r"catch { $why = $_.Exception.GetBaseException().Message; $stuck = 0; "
+    r"foreach ($name in $moved) { try { [IO.Directory]::Move($o + '\' + $name, $v + '\' + $name) } catch { $stuck++ } }; "
+    r"if ($stuck -eq 0) { try { [IO.Directory]::Delete($o) } catch { }; Drop $s; "
+    r"Fail ('what the volume holds could not be set aside (' + $why + ')' + $kept) }; "
+    r"Fail ('what the volume holds could not be set aside (' + $why + '), and ' + $stuck + ' of its entries could not be "
+    r"put back: they are in ' + $on + ', and the backup is whole in .liminal-restore') }",
+    r"try { foreach ($e in [IO.Directory]::GetFileSystemEntries($s)) "
+    r"{ [IO.Directory]::Move($e, $v + '\' + [IO.Path]::GetFileName($e)) }; [IO.Directory]::Delete($s) } "
+    r"catch { Fail ('not all of the backup could be moved up (' + $_.Exception.GetBaseException().Message + '): what was "
+    r"not is in .liminal-restore, and what the volume held is in ' + $on) }",
+    r"Remove-Item -LiteralPath $o -Recurse -Force -ErrorAction SilentlyContinue",
+    r"if (There $o) { Say ('the backup is back; what the volume held before could not all be deleted: it is in ' + $on) }",
+    r"exit 0",
+))
+
 
 # -- the windowless runner ----------------------------------------------------------------------------------------------
 def _text(raw) -> str:
@@ -84,15 +172,28 @@ def _dropped(env: Mapping) -> dict:
     return {k: v for k, v in env.items() if not k.upper().startswith("LIMINAL_") and k not in declared}
 
 
+def _said(raw) -> list[str]:
+    """What a command wrote to its errors, a line each (300 characters of each at most), the empty ones left out."""
+    return [w.strip()[:300] for w in _text(raw).splitlines() if w.strip()]
+
+
 def service_run(args, timeout: float, stdin: bytes | None = None, env: Mapping | None = None, binary: bool = False,
-                out: str | None = None):
+                out: str | None = None, source: str | None = None):
     """A service's docker.exe command (DockerRuntime's runner): run directly, without a window and without this
     process's standard input; `stdin` given to it; `env` laid over its environment (a secret's value travels there
     alone, never on its command line); its output as bytes (`binary`) or written to the file `out` (a backup).
-    (exit code, output, errors)."""
+    `source` (0.3.2): a file whose bytes are its standard input, opened here and read by docker.exe itself (a backup
+    put back: none of it is held in this process, whatever its size). (exit code, output, errors)."""
     args = [str(a) for a in args]
     environment = {**_dropped(os.environ), **dict(env or {})}
-    feed = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
+    if source is not None and stdin is not None:
+        raise DockerFailed("a command takes its standard input from bytes or from a file, not both")
+    try:
+        feeding = open(source, "rb") if source is not None else None
+    except OSError as e:
+        raise DockerFailed(f"{os.path.basename(str(source))} could not be read: {e}") from None
+    feed = ({"stdin": feeding} if feeding is not None else {"input": stdin} if stdin is not None else
+            {"stdin": subprocess.DEVNULL})
     try:
         if out:
             with open(out, "wb") as sink:
@@ -104,6 +205,9 @@ def service_run(args, timeout: float, stdin: bytes | None = None, env: Mapping |
         raise DockerFailed(f"docker {args[3] if len(args) > 3 else ''} took more than {timeout:g} s") from None
     except OSError as e:
         raise DockerFailed(f"docker.exe could not run: {e}") from None
+    finally:
+        if feeding is not None:
+            feeding.close()
     return done.returncode, (done.stdout or b"") if binary else _text(done.stdout), _text(done.stderr)
 
 
@@ -149,6 +253,57 @@ def stream(args, timeout: float, line, stop=None) -> tuple[int, str]:
     if asked.is_set():
         raise DockerFailed("the pull was asked to stop: stopped")
     return proc.returncode, _text(b"".join(errors))
+
+
+# -- a backup's tar, as it sits on this machine (0.3.2) ------------------------------------------------------------------
+def _staged(name) -> str:
+    """A tar entry's name as its path under the folder a backup is unpacked into (a\\b\\c); "" when it cannot be named
+    to the swap as one: the folder's own entry (./), one that climbs out of it (..), a name that is not plain text (a
+    line break, bytes that are no UTF-8), or a path longer than NAME_MOST."""
+    parts = [x for x in str(name).replace("\\", "/").split("/") if x not in ("", ".")]
+    if not parts or ".." in parts:
+        return ""
+    path = "\\".join(parts)
+    try:
+        path.encode("utf-8")
+    except UnicodeError:
+        return ""
+    return path if path.isprintable() and len(path) <= NAME_MOST else ""
+
+
+def whole_tar(path, opener=open) -> tuple[int, str]:
+    """A tar file as it sits on this machine, read at its headers alone (never an entry's bytes; one header kept at a
+    time, whatever the archive's length): (its size, its last entry as a path under the folder it is unpacked into)
+    once it is whole: every entry's bytes are there, and after the last entry come the two empty blocks that end an
+    archive. DockerFailed, in words, for one that is cut short, empty or no tar: a backup that is not whole is never
+    kept, and never put back. The path is that of the last entry `_staged` can name ("" when it names none: the swap
+    then looks for none). `opener(path, "rb")`: `open` unless given (a test counts what is read)."""
+    p = Path(path)
+    try:
+        size = p.stat().st_size
+    except OSError:
+        raise DockerFailed(f"{p.name} is not there") from None
+    if size < 2 * BLOCK or size % BLOCK:
+        raise DockerFailed(f"{p.name} is not a whole tar ({size:,} bytes): it was cut short")
+    last = ""
+    try:
+        with opener(p, "rb") as raw:
+            with tarfile.open(fileobj=raw, mode="r:") as tar:
+                while True:
+                    member = tar.next()
+                    if member is None:
+                        break
+                    tar.members.clear()  # nothing kept of what was read
+                    last = _staged(member.name) or last
+                end = tar.offset
+            raw.seek(end)
+            tail = raw.read(2 * BLOCK)
+    except (tarfile.TarError, EOFError, OSError, ValueError) as e:
+        raise DockerFailed(f"{p.name} is not a whole tar ({e}): it was cut short, or is no tar") from None
+    if len(tail) < 2 * BLOCK or tail.strip(b"\0"):
+        raise DockerFailed(f"{p.name} is not a whole tar: it ends after an entry, without the end of an archive (cut "
+                           "short)")
+    return size, last
 
 
 # -- which image runs here, and how ---------------------------------------------------------------------------------------
@@ -383,22 +538,81 @@ class WindowsRuntime(DockerRuntime):
                 tar.addfile(info, io.BytesIO(raw))
         self.run("cp", "-", f"{container}:C:\\", stdin=buf.getvalue(), timeout=CHANGE_S)
 
+    def _fed(self, *args, source, timeout: float) -> tuple[int, str]:
+        """A docker.exe command whose standard input is the file `source` (0.3.2), opened by the plugin's runner and
+        read by docker.exe itself: the library's `run` hands over bytes alone. (exit code, its errors)."""
+        code, _, said = self._runner(self._argv(*args), timeout, stdin=None, env=None, binary=False, out=None,
+                                     source=str(source))
+        return code, _text(said)
+
     def backup(self, volume: str, pinned: str, into: Path, line, cancelled) -> int:
+        """The volume's files as one tar, through its own image's tar.exe in a throwaway container, written to `into`
+        by docker.exe itself. 0.3.2: kept only once it is whole (`whole_tar`): one that is not (a stream cut short, a
+        tar.exe that ended badly) is deleted and the backup fails, in words, before anything of the service is
+        touched: a backup that is not whole is one no rollback could put back."""
         iso = self._image_isolation(pinned)
-        self.run("run", "--rm", "--network", "none", "--isolation", iso, "--entrypoint", TAR_ENTRY,
-                 "-v", f"{volume}:C:\\v:ro", pinned, "-C", "C:\\v", "-cf", "-", ".", timeout=BACKUP_S, binary=True,
-                 out=str(into))
         try:
-            return Path(into).stat().st_size
-        except OSError:
-            return 0
+            self.run("run", "--rm", "--network", "none", "--isolation", iso, "--entrypoint", TAR_ENTRY,
+                     "-v", f"{volume}:{VOLUME_AT}:ro", pinned, "-C", VOLUME_AT, "-cf", "-", ".", timeout=BACKUP_S,
+                     binary=True, out=str(into))
+            size, _ = whole_tar(into)
+        except Exception:
+            try:
+                Path(into).unlink()
+            except OSError:
+                pass
+            raise
+        return size
 
     def restore(self, volume: str, pinned: str, source: Path, line, cancelled) -> int:
-        raw = Path(source).read_bytes()
+        """The volume's files put back from the tar `source`, through its own image's tar.exe and PowerShell in
+        throwaway containers. 0.3.2 (the review of 2026-11-26, plugins-os-ai P2-3): it read the whole tar into this
+        process, emptied the volume, and only then unpacked, so an unpack that failed left the volume empty. Now the
+        tar is checked whole on this machine before the engine is asked anything; docker.exe reads it from its file
+        itself; it is unpacked into a folder of its own inside the volume (PREPARE, then tar.exe); and what the volume
+        holds is set aside only once the backup is whole there, and deleted last (SWAP). A failure before the swap
+        leaves the volume as it was, and says so; one during it says where the backup and what the volume held are, or
+        that it cannot be said. It needs room for both."""
+        size, last = whole_tar(source)
         iso = self._image_isolation(pinned)
-        self.run("run", "--rm", "--network", "none", "--isolation", iso, "--entrypoint", "powershell",
-                 "-v", f"{volume}:C:\\v", pinned, "-NoProfile", "-NonInteractive", "-Command",
-                 "Get-ChildItem -LiteralPath C:\\v -Force | Remove-Item -Recurse -Force", timeout=BACKUP_S)
-        self.run("run", "--rm", "-i", "--network", "none", "--isolation", iso, "--entrypoint", TAR_ENTRY,
-                 "-v", f"{volume}:C:\\v", pinned, "-C", "C:\\v", "-xf", "-", timeout=BACKUP_S, stdin=raw)
-        return len(raw)
+        at = f"{volume}:{VOLUME_AT}"
+
+        def shell(script: str, *options) -> tuple[int, list[str]]:
+            code, _, said = self.run("run", "--rm", "--network", "none", "--isolation", iso, *options, "--entrypoint",
+                                     "powershell", "-v", at, pinned, "-NoProfile", "-NonInteractive", "-Command",
+                                     script, timeout=BACKUP_S, check=False)
+            return code, _said(said)
+
+        try:
+            code, words = shell(PREPARE)
+        except DockerFailed as e:
+            code, words = 1, [str(e)]
+        if code != 0:  # only its own folder was named: the volume's files are as they were
+            why = words[-1] if words else f"docker run ended with {code} and said nothing"
+            raise DockerFailed(why if why.endswith(KEPT) else f"{why}: {KEPT}")
+        try:
+            code, said = self._fed("run", "--rm", "-i", "--network", "none", "--isolation", iso, "--entrypoint",
+                                   TAR_ENTRY, "-v", at, pinned, "-C", f"{VOLUME_AT}\\{STAGE}", "-xf", "-",
+                                   source=source, timeout=BACKUP_S)
+            why = "" if code == 0 else "; ".join(_said(said)[-2:]) or f"tar.exe ended with {code}"
+        except DockerFailed as e:
+            why = str(e)
+        if why:  # nothing of the volume was touched: what was unpacked goes, and the restore ends in words
+            still = f"what was unpacked of the backup may still be in {STAGE}, which the next restore removes first"
+            try:
+                code, words = shell(CLEAN)
+                more = "" if code == 0 else words[-1] if words else still
+            except DockerFailed as e:
+                more = f"{still} ({e})"
+            raise DockerFailed(f"{why}; {NOT_UNPACKED}: {KEPT}" + (f"; {more}" if more else ""))
+        try:  # the backup's last entry named to it, when it has one that can be
+            code, words = shell(SWAP, *(("-e", f"{LAST_ENV}={last}") if last else ()))
+        except DockerFailed as e:
+            raise DockerFailed(f"{e}: {UNSURE}") from None
+        if code != 0:
+            why = words[-1] if words else f"docker run ended with {code} and said nothing"
+            # the script's own line says where the backup and what the volume held are; docker's own cannot
+            raise DockerFailed(why if KEPT in why or STAGE in why else f"{why}: {UNSURE}")
+        for w in words:  # what it said while it ended well: where the old is, when not all of it could be deleted
+            line(w)
+        return size

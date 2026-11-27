@@ -49,7 +49,7 @@ from . import scripts, services, wsb
 from .engines import (CONTAINER_ID, Container, Engine, compute_systems, containerd_engine, denied_words, docker_engine, json_doc,
                       native, runs_here, server_name, short, words)
 
-__version__ = "0.3.1"
+__version__ = "0.3.2"
 READ_S = 10.0  # what was read is kept this long: the page's status, the tray's presence and a hook's look share it
 ON, OFF, ABSENT = 1, 2, 3  # Win32_OptionalFeature.InstallState
 CONTAINERS, SANDBOX, HYPERV = "Containers", "Containers-DisposableClientVM", "Microsoft-Hyper-V"
@@ -737,10 +737,11 @@ class WindowsContainersPlugin(ContainerHost):
             return True
         return any(c.name.startswith("liminal-") for c in self.read().containers)
 
-    def _service_command(self, argv, timeout, stdin=None, env=None, binary=False, out=None):
+    def _service_command(self, argv, timeout, stdin=None, env=None, binary=False, out=None, source=None):
+        fed = {"source": source} if source is not None else {}  # 0.3.2: a file read as its standard input (a restore)
         if self._service_runner is not None:
-            return self._service_runner(argv, timeout, stdin=stdin, env=env, binary=binary, out=out)
-        return services.service_run(argv, timeout, stdin=stdin, env=env, binary=binary, out=out)
+            return self._service_runner(argv, timeout, stdin=stdin, env=env, binary=binary, out=out, **fed)
+        return services.service_run(argv, timeout, stdin=stdin, env=env, binary=binary, out=out, **fed)
 
     def _port_holders(self, port: int) -> list[str]:
         """Who listens on `port` of this machine, from its socket table (nothing is sent anywhere): each program in

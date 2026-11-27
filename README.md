@@ -91,6 +91,18 @@ a pin of that build gets (`os_build`, `isolation`), so that a service plugin pic
 `containers.choose_pin(pins, options["target"])`; GoCD and Buildbot are told "not yet" through `no_spec_fit`; and each
 plan says where the engine keeps its data (`docker info`'s DockerRootDir).
 
+Since 0.3.2 (the review of 2026-11-26) a rollback's backup is put back beside what the volume holds. The tar is checked
+whole on this machine first (its headers alone are read: every entry's bytes there, the archive's end after the last);
+`docker.exe` reads it from its file itself, so nothing of it is held by the platform, whatever its size; the image's
+tar.exe unpacks it into a folder of its own inside the volume (`.liminal-restore`); and only once it is whole there
+(tar.exe ended well, and the backup's last entry is there) does the image's PowerShell set the volume's files aside by
+renames (`.liminal-old.N`), move the backup's up, and delete the old, last. Before 0.3.2 the whole tar was read into
+memory and the volume was emptied first, so an unpack that failed left the volume empty. A stream cut on its way, a
+volume without room for both, a container that does not start: each leaves the volume as it was, and says so; a
+failure during the swap says where the backup and what the volume held are, or that it cannot be said. It needs room
+for both. A backup is kept only once it is whole, too: one that is not is deleted, and the update stops before anything
+of the service is touched.
+
 ## Its API
 
 What it attaches to, as its page shows it (plugin API 2.2: `apis.py`, read on the makers' pages on 2026-11-11), each

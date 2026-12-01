@@ -613,6 +613,10 @@ ROOT = "C:\\ProgramData\\docker"  # the stand-in engine's DockerRootDir
 # liminal-libs 1.111.0: a Roll back… puts the backup back before its swap, and starts again what it stopped where the
 # restore says it changed nothing (containers.Unchanged); a restore that may have changed it leaves it stopped
 RESTORES_FIRST = hasattr(containers, "Unchanged")
+# liminal-libs 1.111.0 (the user, 2026-11-30: "Label with its backup"): a container names the backup its update made,
+# and a Roll back… puts back that one (it took the newest whole backup until then)
+LABELLED = hasattr(containers, "BACKUP_LABEL")
+CONTROLLER = "liminal-jenkins-ci-controller"
 
 
 def left_stopped(said: str) -> str:
@@ -789,8 +793,10 @@ def test_what_the_swap_says_while_it_ends_well_is_on_the_works_lines(world):
 def test_a_backup_that_is_not_whole_on_this_machine_is_never_put_back(world):
     backup = updated(world)
     backup.write_bytes(backup.read_bytes()[:A_ENDS])  # cut between two of its entries since it was made
-    if RESTORES_FIRST:  # the library looks for the newest whole backup itself, as the Roll back… is planned
-        with pytest.raises(Refusal, match="jenkins/ci has no backup that is whole for every one of its volumes"):
+    if RESTORES_FIRST:  # the library looks at the backup itself, whole or not, as the Roll back… is planned
+        with pytest.raises(Refusal, match=(f"the backup {backup.parent.name} that jenkins/ci's last update made is not "
+                                           "whole for every one of its volumes") if LABELLED else
+                           "jenkins/ci has no backup that is whole for every one of its volumes"):
             rolled_back(world)
         runs = [c for c in world.fake.calls if c["key"] == "run" and "--entrypoint" in c["argv"]
                 and "powershell" in c["argv"]]
@@ -800,6 +806,36 @@ def test_a_backup_that_is_not_whole_on_this_machine_is_never_put_back(world):
             "home.tar is not a whole tar: it ends after an entry, without the end of an archive (cut short)")
     # refused before the engine is asked anything for it: no throwaway container at all
     assert runs == [] and world.fake.steps == [] and world.fake.volumes[VOLUME]["files"] == SINCE
+
+
+@pytest.mark.skipif(not LABELLED, reason="liminal-libs before 1.111.0 puts back the newest whole backup")
+def test_a_rollback_after_updates_that_failed_puts_back_the_backup_of_the_update_it_undoes(world):
+    """The order the user asked about, on Windows containers: the update a Roll back… undoes made a backup (HELD), and
+    the version it put in wrote SINCE. Two later updates each made another whole backup (SINCE) and then replaced
+    nothing: their pull failed. The container names its own update's backup (a label docker.exe was handed, read back
+    by the library's rows), pruning keeps that one besides the two newest, and the Roll back… puts it back, never a
+    newer whole one."""
+    backup = updated(world)
+    first, folder = backup.parent.name, backup.parent.parent
+    assert world.fake.containers[CONTROLLER]["labels"]["liminal.backup"] == first
+    assert world.runtime().state(CONTROLLER)["backup"] == first
+    files = world.fake.volumes[VOLUME]["files"]
+    files.clear()
+    files.update(SINCE)
+    third = newer()
+    third["parts"][0]["image"]["digest"] = "sha256:" + "c" * 64
+    world.fake.fail["pull"] = "manifest unknown"
+    for _ in range(2):
+        _, end = world.carry("update", third)
+        assert end["ok"] is False and "manifest unknown" in end["answer"]["said"]
+    del world.fake.fail["pull"]
+    later = sorted(d.name for d in folder.iterdir() if d.name != first)
+    assert len(later) == 2 and all(containers.looks_whole(folder / n / "home.tar") for n in later) and first < later[0]
+    plan, end = world.carry("rollback", options={"choice": "backup"})
+    assert first in plan["words"] and not any(n in plan["words"] for n in later)
+    assert end["ok"], end
+    assert world.fake.volumes[VOLUME]["files"] == HELD  # the data from before the update it undid, not SINCE
+    assert world.fake.containers[CONTROLLER]["image"].endswith(DIG)
 
 
 def test_a_restore_of_a_tar_that_is_not_whole_asks_the_engine_nothing(world, tmp_path):

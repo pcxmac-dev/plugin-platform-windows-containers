@@ -40,6 +40,12 @@ One finding of the review of 2026-11-26 (item 14; plugins-os-ai P2-3), a P2. No 
   the service again as it was; one that may have changed it (during the swap, or with no words) still leaves it
   stopped. On 1.111.0 a backup that is not whole is refused by the library itself as the Roll back… is planned.
 
+- And the user's answer of 2026-11-30 ("Label with its backup"): liminal-libs 1.111.0 names on each container an
+  update makes the backup that update made (`liminal.backup`), and its Roll back… puts back exactly that one. Here
+  nothing changes in the code: `create` hands docker.exe every label it is given, and the rows are the library's
+  (`DockerRuntime._part_row`). A test holds it for this engine: two later updates whose pull failed after their whole
+  backups, the first update's backup kept and put back.
+
 Not this plugin's to change, said to the library: the same restore in its `machines/dockerruntime.py`; a failed backup
 leaves its dated folder, which a later rollback takes for the latest; a rollback names the previous part back before it
 puts the data back, so one whose restore fails cannot be asked again. (Each is done in liminal-libs 1.111.0.)
@@ -63,7 +69,9 @@ The second pass: a restore without room refused with both numbers and the engine
 said, the room read on this machine's disk (the reader itself over a test folder; the tests' world is given its
 word), a tar not whole on this machine, the service started again on liminal-libs 1.111.0 after each failure before
 the swap and never after one that may have changed the volume; on liminal-libs 1.110.1 and 1.111.0 alike. Each part
-taken out once fails one of them (10 of 10). The scripts did not change.
+taken out once fails one of them (10 of 10). The scripts did not change. The label (2026-11-30): two updates that
+failed after their whole backups, the backup of the update undone kept and put back, never a newer one; on liminal-libs
+1.110.1 it is skipped (the newest whole backup is put back there).
 Seen by the way: this PC's tar.exe ends with an access violation (0xC0000005) on a name with characters outside its
 ANSI code page (CJK, Greek); a backup of such a volume then fails, and the update stops with nothing kept.
 

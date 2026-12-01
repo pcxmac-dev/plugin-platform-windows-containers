@@ -106,7 +106,10 @@ the engine is asked anything, and a backup whose files need more is refused, say
 and what more is needed; where it cannot be read, that is said (not known) and the unpack tried. A restore that changed
 nothing says so to liminal-libs 1.111.0 (`containers.Unchanged`), whose Roll back… puts the backup back before it swaps
 the containers and then starts the service again as it was. A backup is kept only once it is whole, too: one that is
-not is deleted, and the update stops before anything of the service is touched.
+not is deleted, and the update stops before anything of the service is touched. Each container an update makes names
+the backup that update made (the label `liminal.backup`, handed to docker.exe as every label of Liminal's): liminal-libs
+1.111.0 puts back exactly that one (the user, 2026-11-30: "Label with its backup"), never a newer whole backup a later
+update made before it failed.
 
 ## Its API
 

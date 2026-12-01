@@ -29,9 +29,20 @@ One finding of the review of 2026-11-26 (item 14; plugins-os-ai P2-3), a P2. No 
   carries a line break or a double quote), every path `\\?\C:\v\...` (no length refuses it), a failure one line on
   their errors.
 
+- Then the user's answers of 2026-11-27 (the review's second pass, 2026-11-30). **A restore with no room for both
+  copies is refused, nothing changed** (answer D): the room on this machine's disk that holds the engine's data folder
+  (`free_on(data_root())`: its volumes are there) is read before the engine is asked anything, and a backup whose
+  files need more (`whole_tar`'s `holds`, counted from its headers) is refused with what its data needs, what is free
+  and what more is needed; where it cannot be read, the room is said not known and the unpack tried. **A restore that
+  changed nothing says so** (answer 6, "Restore first, swap after", in liminal-libs 1.111.0): PREPARE's and an
+  unpack's failures, the room's refusal, a tar not whole on this machine and a swap whose own words end "the volume
+  was left as it was" raise `containers.Unchanged` (DockerFailed on a library before it), so that the Roll back… starts
+  the service again as it was; one that may have changed it (during the swap, or with no words) still leaves it
+  stopped. On 1.111.0 a backup that is not whole is refused by the library itself as the Roll back… is planned.
+
 Not this plugin's to change, said to the library: the same restore in its `machines/dockerruntime.py`; a failed backup
 leaves its dated folder, which a later rollback takes for the latest; a rollback names the previous part back before it
-puts the data back, so one whose restore fails cannot be asked again.
+puts the data back, so one whose restore fails cannot be asked again. (Each is done in liminal-libs 1.111.0.)
 
 Tests: a backup put back from its file (no bytes handed over, the three steps and their commands, the volume as the
 backup had it); each failure before the swap (a stream cut inside an entry and between two, no room, an entry that
@@ -48,6 +59,11 @@ characters, names with spaces and brackets), a stream cut inside an entry and be
 leftovers in the volume and in the backup, an empty volume, an empty backup, a file of the volume held open (nothing
 set aside, the volume as it was). Not tried: a Windows container (no engine was asked), an image's own tar.exe and
 PowerShell, a volume without room; this PC has long paths on (LongPathsEnabled 1), so `\\?\` was not seen to matter.
+The second pass: a restore without room refused with both numbers and the engine asked nothing, the room not known
+said, the room read on this machine's disk (the reader itself over a test folder; the tests' world is given its
+word), a tar not whole on this machine, the service started again on liminal-libs 1.111.0 after each failure before
+the swap and never after one that may have changed the volume; on liminal-libs 1.110.1 and 1.111.0 alike. Each part
+taken out once fails one of them (10 of 10). The scripts did not change.
 Seen by the way: this PC's tar.exe ends with an access violation (0xC0000005) on a name with characters outside its
 ANSI code page (CJK, Greek); a backup of such a volume then fails, and the update stops with nothing kept.
 

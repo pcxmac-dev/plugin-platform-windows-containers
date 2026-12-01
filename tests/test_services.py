@@ -609,6 +609,25 @@ NOT_UNPACKED = ("the backup could not be unpacked beside what the volume holds (
 UNSURE = ("this was while the backup was being moved into place, so the volume may hold the backup, what it held before "
           "(in .liminal-old.N), or part of each")
 TOOK = "docker run took more than 3600 s"
+ROOT = "C:\\ProgramData\\docker"  # the stand-in engine's DockerRootDir
+# liminal-libs 1.111.0: a Roll back… puts the backup back before its swap, and starts again what it stopped where the
+# restore says it changed nothing (containers.Unchanged); a restore that may have changed it leaves it stopped
+RESTORES_FIRST = hasattr(containers, "Unchanged")
+
+
+def left_stopped(said: str) -> str:
+    """What a Roll back… says of a restore that may have changed the volume: its words, and on liminal-libs 1.111.0 the
+    library's after them."""
+    if not RESTORES_FIRST:
+        return said
+    return (f"{VOLUME}: {said}. whether {VOLUME} holds what it held is as said; jenkins/ci's containers are left "
+            "stopped, and a Roll back… asked again puts it back")
+
+
+def started_again(end) -> bool:
+    """Whether the Roll back… started the service again as it was (liminal-libs 1.111.0), its controller running."""
+    return any(w.startswith("liminal-jenkins-ci-controller started again: nothing of jenkins/ci was changed")
+               for w in end["lines"])
 
 
 def newer():
@@ -693,6 +712,41 @@ def test_a_restore_that_fails_before_the_swap_leaves_the_volume_as_it_was(world,
     assert world.fake.steps == steps and len(runs) == len(steps)
     assert world.fake.volumes[VOLUME]["files"] == SINCE and not world.fake.staged
     assert services.whole_tar(backup)[1] == LAST  # the backup itself is whole, and still there
+    assert started_again(end) is RESTORES_FIRST  # 1.111.0: it changed nothing, so the service runs again as it was
+    if RESTORES_FIRST:
+        assert world.fake.containers["liminal-jenkins-ci-controller"]["state"] == "running"
+
+
+def test_a_restore_with_no_room_for_both_copies_is_refused_and_nothing_changes(world, room):
+    """Answer D (the user, 2026-11-27: "refused, nothing changed"): the room on the disk that holds the engine's data
+    is read first, and a backup whose files need more is refused with both numbers, the engine asked nothing."""
+    backup = updated(world)
+    room["free"] = 100
+    holds = sum(map(len, HELD.values()))
+    end, runs = rolled_back(world)
+    assert end["ok"] is False and end["answer"]["said"] == (
+        f"there is no room for {VOLUME}'s backup beside what it holds: its data needs {holds:,} bytes and 100 are free "
+        f"on the disk that holds it ({ROOT}; {holds - 100:,} more are needed): nothing of {VOLUME} is changed. Make "
+        "room there, then ask again")
+    assert runs == [] and world.fake.steps == [] and room["asked"][-1] == ROOT
+    assert world.fake.volumes[VOLUME]["files"] == SINCE and started_again(end) is RESTORES_FIRST
+    assert services.whole_tar(backup).holds == holds
+
+
+def test_the_room_is_read_on_this_machines_disk(room, tmp_path):
+    """The real reader (the tests' world is given its word): a folder's disk, read; no folder named, or one that is not
+    there, not known."""
+    assert room["real"](str(tmp_path)) > 0
+    assert room["real"]("") is None and room["real"](str(tmp_path / "gone" / "deeper")) is None
+
+
+def test_a_restore_where_the_room_cannot_be_read_says_so_and_goes_on(world, room):
+    updated(world)
+    room["free"] = None
+    end, _ = rolled_back(world)
+    assert end["ok"] and world.fake.volumes[VOLUME]["files"] == HELD
+    assert any(w.startswith(f"{VOLUME}: the room on the disk that holds it could not be read (the engine's data folder "
+                            f"{ROOT}): not known") for w in end["lines"])
 
 
 def test_what_an_unpack_left_behind_is_said_when_it_cannot_be_removed(world):
@@ -720,7 +774,8 @@ def test_what_an_unpack_left_behind_is_said_when_it_cannot_be_removed(world):
 def test_a_swap_whose_own_words_did_not_come_is_never_said_to_have_left_the_volume_as_it_was(world, wrong, said):
     updated(world)
     end, _ = rolled_back(world, **wrong)
-    assert end["ok"] is False and end["answer"]["said"] == said and "left as it was" not in said
+    assert end["ok"] is False and end["answer"]["said"] == left_stopped(said) and "left as it was" not in said
+    assert not started_again(end)  # it may have changed the volume: never started on it
 
 
 def test_what_the_swap_says_while_it_ends_well_is_on_the_works_lines(world):
@@ -734,11 +789,30 @@ def test_what_the_swap_says_while_it_ends_well_is_on_the_works_lines(world):
 def test_a_backup_that_is_not_whole_on_this_machine_is_never_put_back(world):
     backup = updated(world)
     backup.write_bytes(backup.read_bytes()[:A_ENDS])  # cut between two of its entries since it was made
-    end, runs = rolled_back(world)
-    assert end["ok"] is False and end["answer"]["said"] == (
-        "home.tar is not a whole tar: it ends after an entry, without the end of an archive (cut short)")
+    if RESTORES_FIRST:  # the library looks for the newest whole backup itself, as the Roll back… is planned
+        with pytest.raises(Refusal, match="jenkins/ci has no backup that is whole for every one of its volumes"):
+            rolled_back(world)
+        runs = [c for c in world.fake.calls if c["key"] == "run" and "--entrypoint" in c["argv"]
+                and "powershell" in c["argv"]]
+    else:
+        end, runs = rolled_back(world)
+        assert end["ok"] is False and end["answer"]["said"] == (
+            "home.tar is not a whole tar: it ends after an entry, without the end of an archive (cut short)")
     # refused before the engine is asked anything for it: no throwaway container at all
     assert runs == [] and world.fake.steps == [] and world.fake.volumes[VOLUME]["files"] == SINCE
+
+
+def test_a_restore_of_a_tar_that_is_not_whole_asks_the_engine_nothing(world, tmp_path):
+    """Its own look comes before the engine is asked anything (a backup cut since the Roll back… looked): it changed
+    nothing, and says so."""
+    backup = updated(world)
+    cut = tmp_path / "home.tar"
+    cut.write_bytes(backup.read_bytes()[:A_ENDS])
+    asked = len(world.fake.calls)
+    with pytest.raises(Exception, match="home.tar is not a whole tar") as refused:
+        world.runtime().restore(VOLUME, "img@" + DIG, cut, lambda w: None, lambda: False)
+    assert isinstance(refused.value, getattr(containers, "Unchanged", services.DockerFailed))
+    assert world.fake.calls[asked:] == [] and world.fake.steps == []
 
 
 @pytest.mark.parametrize("cut, why", ((700, "(700 bytes): it was cut short"),
@@ -880,6 +954,7 @@ def test_a_tar_is_found_whole_from_its_headers_alone(tmp_path, monkeypatch):
         opened.append(Counting(path, mode))
         return opened[-1]
     assert services.whole_tar(whole, opener) == (len(raw), "c.txt") == services.whole_tar(whole)
+    assert services.whole_tar(whole).holds == sum(map(len, big.values()))  # answer D: what its files need unpacked
     assert opened[0].read_bytes < 8192 < (4 << 20) < len(raw)  # three headers and the archive's end: never an entry's bytes
     walked, real = [], tarfile.open
     monkeypatch.setattr(tarfile, "open", lambda *a, **k: walked.append(real(*a, **k)) or walked[-1])

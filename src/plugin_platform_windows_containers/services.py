@@ -27,13 +27,20 @@ own pipe, with what Windows containers do otherwise.
   this machine first (`whole_tar`: its headers alone are read), docker.exe reads it from its file itself (nothing of it
   is held here), tar.exe unpacks it into a folder of its own inside the volume (`.liminal-restore`), and only once it
   is whole there are the volume's files set aside by renames (`.liminal-old.N`), the backup's moved up, and the old
-  deleted, last. Until the swap every failure leaves the volume as it was, and says so. It needs room for both."""
+  deleted, last. Until the swap every failure leaves the volume as it was, and says so. It needs room for both.
+- **A restore with no room for both copies is refused, nothing changed** (the user's answer D of 2026-11-27, still
+  0.3.2): the room on this machine's disk that holds the engine's data (DockerRootDir, where its volumes are) is read
+  before the engine is asked anything, and a backup whose files need more is refused with both numbers; where it
+  cannot be read, that is said ("not known") and the unpack tried. A restore that changed nothing of the volume
+  raises liminal-libs 1.111.0's containers.Unchanged, so that a Roll back… starts again what it stopped (the user:
+  "Restore first, swap after"); a library before it is given DockerFailed, as before."""
 from __future__ import annotations
 
 import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import tarfile
 import threading
@@ -41,6 +48,7 @@ from pathlib import Path
 from typing import Mapping
 
 from liminal_libs.instances import Refusal
+from liminal_libs.machines import containers as C
 from liminal_libs.machines.containerhost import Create
 from liminal_libs.machines.containers import Aspect, Fit, ImagePin, ServiceSpec
 from liminal_libs.machines.dockerruntime import BACKUP_S, CHANGE_S, DockerFailed, DockerRuntime, _label_args, _labelled_spec
@@ -271,13 +279,21 @@ def _staged(name) -> str:
     return path if path.isprintable() and len(path) <= NAME_MOST else ""
 
 
-def whole_tar(path, opener=open) -> tuple[int, str]:
+class Seen(tuple):
+    """What `whole_tar` read of a tar: (its size, its last entry's path), and beside them `holds`, the bytes its files
+    hold (what unpacking it needs, before what a filesystem adds; the room a restore looks for)."""
+
+    holds: int = 0
+
+
+def whole_tar(path, opener=open) -> Seen:
     """A tar file as it sits on this machine, read at its headers alone (never an entry's bytes; one header kept at a
     time, whatever the archive's length): (its size, its last entry as a path under the folder it is unpacked into)
     once it is whole: every entry's bytes are there, and after the last entry come the two empty blocks that end an
     archive. DockerFailed, in words, for one that is cut short, empty or no tar: a backup that is not whole is never
     kept, and never put back. The path is that of the last entry `_staged` can name ("" when it names none: the swap
-    then looks for none). `opener(path, "rb")`: `open` unless given (a test counts what is read)."""
+    then looks for none). `opener(path, "rb")`: `open` unless given (a test counts what is read). Its `holds`: the bytes
+    its files hold (answer D: the room its restore needs beside what the volume holds)."""
     p = Path(path)
     try:
         size = p.stat().st_size
@@ -285,7 +301,7 @@ def whole_tar(path, opener=open) -> tuple[int, str]:
         raise DockerFailed(f"{p.name} is not there") from None
     if size < 2 * BLOCK or size % BLOCK:
         raise DockerFailed(f"{p.name} is not a whole tar ({size:,} bytes): it was cut short")
-    last = ""
+    last, holds = "", 0
     try:
         with opener(p, "rb") as raw:
             with tarfile.open(fileobj=raw, mode="r:") as tar:
@@ -294,6 +310,8 @@ def whole_tar(path, opener=open) -> tuple[int, str]:
                     if member is None:
                         break
                     tar.members.clear()  # nothing kept of what was read
+                    if member.isfile():
+                        holds += max(0, int(member.size))
                     last = _staged(member.name) or last
                 end = tar.offset
             raw.seek(end)
@@ -303,7 +321,25 @@ def whole_tar(path, opener=open) -> tuple[int, str]:
     if len(tail) < 2 * BLOCK or tail.strip(b"\0"):
         raise DockerFailed(f"{p.name} is not a whole tar: it ends after an entry, without the end of an archive (cut "
                            "short)")
-    return size, last
+    seen = Seen((size, last))
+    seen.holds = holds
+    return seen
+
+
+def unchanged(words: str) -> Exception:
+    """A restore refused, or failed, with nothing of the volume changed: liminal-libs 1.111.0's containers.Unchanged, so
+    that a Roll back… starts again what it stopped; DockerFailed on a library before it, as before."""
+    kind = getattr(C, "Unchanged", None)
+    return kind(words) if kind is not None else DockerFailed(words)
+
+
+def free_on(path: str) -> int | None:
+    """The bytes free on this machine's disk that holds `path` (answer D: the engine's data folder, where its volumes
+    are); None when it cannot be read."""
+    try:
+        return int(shutil.disk_usage(path).free) if path else None
+    except (OSError, ValueError):
+        return None
 
 
 # -- which image runs here, and how ---------------------------------------------------------------------------------------
@@ -555,7 +591,7 @@ class WindowsRuntime(DockerRuntime):
             self.run("run", "--rm", "--network", "none", "--isolation", iso, "--entrypoint", TAR_ENTRY,
                      "-v", f"{volume}:{VOLUME_AT}:ro", pinned, "-C", VOLUME_AT, "-cf", "-", ".", timeout=BACKUP_S,
                      binary=True, out=str(into))
-            size, _ = whole_tar(into)
+            size = whole_tar(into)[0]
         except Exception:
             try:
                 Path(into).unlink()
@@ -572,8 +608,29 @@ class WindowsRuntime(DockerRuntime):
         itself; it is unpacked into a folder of its own inside the volume (PREPARE, then tar.exe); and what the volume
         holds is set aside only once the backup is whole there, and deleted last (SWAP). A failure before the swap
         leaves the volume as it was, and says so; one during it says where the backup and what the volume held are, or
-        that it cannot be said. It needs room for both."""
-        size, last = whole_tar(source)
+        that it cannot be said. It needs room for both.
+
+        Answer D (the user, 2026-11-27, of a restore with no room for both copies: "refused, nothing changed"): the
+        room on this machine's disk that holds the engine's data folder is read first (`free_on`), and a backup whose
+        files need more is refused, the engine asked nothing, with both numbers and what more is needed; where it
+        cannot be read, that is said (not known) and the unpack tried. Whatever fails before the swap, and a swap that
+        says it left the volume as it was, raises `unchanged`."""
+        try:
+            seen = whole_tar(source)
+        except DockerFailed as e:
+            raise unchanged(str(e)) from None  # refused before the engine is asked anything
+        size, last = seen
+        root = self.data_root()
+        room = free_on(root)
+        if room is None:
+            line(f"{volume}: the room on the disk that holds it could not be read (the engine's data folder "
+                 f"{root or 'was not said'}): not known; its backup ({seen.holds:,} bytes of data) is unpacked all the "
+                 "same, and the volume is left as it was if there is no room for both")
+        elif room < seen.holds:
+            raise unchanged(f"there is no room for {volume}'s backup beside what it holds: its data needs "
+                            f"{seen.holds:,} bytes and {room:,} are free on the disk that holds it ({root}; "
+                            f"{seen.holds - room:,} more are needed): nothing of {volume} is changed. Make room there, "
+                            "then ask again")
         iso = self._image_isolation(pinned)
         at = f"{volume}:{VOLUME_AT}"
 
@@ -589,7 +646,7 @@ class WindowsRuntime(DockerRuntime):
             code, words = 1, [str(e)]
         if code != 0:  # only its own folder was named: the volume's files are as they were
             why = words[-1] if words else f"docker run ended with {code} and said nothing"
-            raise DockerFailed(why if why.endswith(KEPT) else f"{why}: {KEPT}")
+            raise unchanged(why if why.endswith(KEPT) else f"{why}: {KEPT}")
         try:
             code, said = self._fed("run", "--rm", "-i", "--network", "none", "--isolation", iso, "--entrypoint",
                                    TAR_ENTRY, "-v", at, pinned, "-C", f"{VOLUME_AT}\\{STAGE}", "-xf", "-",
@@ -604,14 +661,17 @@ class WindowsRuntime(DockerRuntime):
                 more = "" if code == 0 else words[-1] if words else still
             except DockerFailed as e:
                 more = f"{still} ({e})"
-            raise DockerFailed(f"{why}; {NOT_UNPACKED}: {KEPT}" + (f"; {more}" if more else ""))
+            raise unchanged(f"{why}; {NOT_UNPACKED}: {KEPT}" + (f"; {more}" if more else ""))
         try:  # the backup's last entry named to it, when it has one that can be
             code, words = shell(SWAP, *(("-e", f"{LAST_ENV}={last}") if last else ()))
         except DockerFailed as e:
             raise DockerFailed(f"{e}: {UNSURE}") from None
         if code != 0:
             why = words[-1] if words else f"docker run ended with {code} and said nothing"
-            # the script's own line says where the backup and what the volume held are; docker's own cannot
+            # the script's own line says where the backup and what the volume held are; docker's own cannot. Its
+            # refusals before the swap (and a set-aside it undid whole) end in KEPT: nothing of the volume changed
+            if why.endswith(KEPT):
+                raise unchanged(why)
             raise DockerFailed(why if KEPT in why or STAGE in why else f"{why}: {UNSURE}")
         for w in words:  # what it said while it ended well: where the old is, when not all of it could be deleted
             line(w)

@@ -100,8 +100,13 @@ renames (`.liminal-old.N`), move the backup's up, and delete the old, last. Befo
 memory and the volume was emptied first, so an unpack that failed left the volume empty. A stream cut on its way, a
 volume without room for both, a container that does not start: each leaves the volume as it was, and says so; a
 failure during the swap says where the backup and what the volume held are, or that it cannot be said. It needs room
-for both. A backup is kept only once it is whole, too: one that is not is deleted, and the update stops before anything
-of the service is touched.
+for both, and a restore without it is refused, nothing changed (the user, 2026-11-27: "refused, nothing changed"): the
+room on this machine's disk that holds the engine's data folder (DockerRootDir, where its volumes are) is read before
+the engine is asked anything, and a backup whose files need more is refused, saying what its data needs, what is free
+and what more is needed; where it cannot be read, that is said (not known) and the unpack tried. A restore that changed
+nothing says so to liminal-libs 1.111.0 (`containers.Unchanged`), whose Roll back… puts the backup back before it swaps
+the containers and then starts the service again as it was. A backup is kept only once it is whole, too: one that is
+not is deleted, and the update stops before anything of the service is touched.
 
 ## Its API
 

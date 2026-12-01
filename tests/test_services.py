@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import io
+import itertools
 import json
 import re
 import subprocess
@@ -617,6 +618,9 @@ RESTORES_FIRST = hasattr(containers, "Unchanged")
 # and a Roll back… puts back that one (it took the newest whole backup until then)
 LABELLED = hasattr(containers, "BACKUP_LABEL")
 CONTROLLER = "liminal-jenkins-ci-controller"
+# liminal-libs 1.111.1 (the user, 2026-11-30: "Keep it until answered"): the older …-previous stays until the update's
+# new container has answered (the Windows engine keeps the one set aside under …-before, as Docker's)
+KEPT_UNTIL_ANSWERED = hasattr(containers, "PREVIOUS_KEPT_UNTIL_ANSWERED")
 
 
 def left_stopped(said: str) -> str:
@@ -836,6 +840,64 @@ def test_a_rollback_after_updates_that_failed_puts_back_the_backup_of_the_update
     assert end["ok"], end
     assert world.fake.volumes[VOLUME]["files"] == HELD  # the data from before the update it undid, not SINCE
     assert world.fake.containers[CONTROLLER]["image"].endswith(DIG)
+
+
+@pytest.mark.skipif(not KEPT_UNTIL_ANSWERED, reason="liminal-libs before 1.111.1 removes the older …-previous first")
+def test_an_update_keeps_the_older_previous_until_its_new_container_has_answered(world):
+    """liminal-libs 1.111.1 (the user, 2026-11-30: "Keep it until answered"), on Windows containers: while a second
+    update's new container is waited for, the one it set aside is …-before and the older …-previous is still there; it
+    is removed only once the new one has answered, as the one before takes its name."""
+    world.grant()
+    world.carry("install", spec(), target="docker_engine")
+    _, end = world.carry("update", newer())
+    assert end["ok"], end
+    second = world.fake.containers[CONTROLLER]["id"]
+    names = [CONTROLLER, CONTROLLER + "-before", CONTROLLER + "-previous"]
+    seen: list = []
+
+    def health(host, port, path):  # asked while the new container is waited for
+        seen.append([n for n in names if n in world.fake.containers])
+        return True
+    world.plugin.out.health = health
+    _, end = world.carry("update", _third())
+    assert end["ok"], end
+    assert seen and all(s == names for s in seen)  # all three meanwhile
+    assert [n for n in names if n in world.fake.containers] == [CONTROLLER, CONTROLLER + "-previous"]
+    assert world.fake.containers[CONTROLLER + "-previous"]["id"] == second  # the one before; the older one removed
+
+
+def _third():
+    s = newer()
+    s["parts"][0]["image"]["digest"] = "sha256:" + "c" * 64
+    return s
+
+
+@pytest.mark.skipif(not KEPT_UNTIL_ANSWERED, reason="liminal-libs before 1.111.1 removes the older …-previous first")
+def test_an_update_whose_new_container_never_answers_keeps_the_older_previous_to_go_back_to(world):
+    """The order the user answered (2026-11-30: "Keep it until answered"), on Windows containers: a second update's
+    new container never answered, and its undo named the one before back. The older …-previous was removed before the
+    swap, so a Roll back… had nothing to go back to; it is kept now, and the Roll back… goes back to it."""
+    world.grant()
+    world.carry("install", spec(), target="docker_engine")
+    first = world.fake.containers[CONTROLLER]["id"]
+    _, end = world.carry("update", newer())
+    assert end["ok"], end
+    second = world.fake.containers[CONTROLLER]["id"]
+    assert world.fake.containers[CONTROLLER + "-previous"]["id"] == first
+    third = newer()
+    third["parts"][0]["image"]["digest"] = "sha256:" + "c" * 64
+    ticks = itertools.count(0, 100)
+    world.plugin.out.health = lambda host, port, path: False
+    world.plugin.out.clock = lambda: float(next(ticks))
+    _, end = world.carry("update", third)
+    assert end["ok"] is False and "did not answer" in end["answer"]["said"]
+    assert world.fake.containers[CONTROLLER]["id"] == second and world.fake.containers[CONTROLLER]["state"] == "running"
+    assert world.fake.containers[CONTROLLER + "-previous"]["id"] == first  # the older one, kept to go back to
+    assert CONTROLLER + "-before" not in world.fake.containers
+    world.plugin.out.health = lambda host, port, path: True
+    _, end = world.carry("rollback")
+    assert end["ok"], end
+    assert world.fake.containers[CONTROLLER]["id"] == first and CONTROLLER + "-previous" not in world.fake.containers
 
 
 def test_a_restore_of_a_tar_that_is_not_whole_asks_the_engine_nothing(world, tmp_path):

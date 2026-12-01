@@ -189,7 +189,10 @@ DOCKER_ON_WINDOWS = Api(
              used="a service's seeds into its new volume before its first start (a tar on standard input); a stopped "
                   "service's readable file"),
         Call("docker -H PIPE rename NAME NEW", "a container renamed", "Containers", docs=_CLI + "container/rename/",
-             writes=True, used="an update: the current container kept as ...-previous, named back by a rollback or an undo"),
+             writes=True,
+             used=("an update: the current container kept as ...-before until its new one has answered, then named "
+                   "...-previous, the older ...-previous removed only then (liminal-libs 1.111.1; the engine keeps the "
+                   "name, as Docker's), and named back by a rollback or an undo")),
         Call("docker -H PIPE volume ls --filter label=liminal=volume", "Liminal's volumes", "Volumes",
              docs=_CLI + "volume/ls/", used="a service's kept data"),
         Call("docker -H PIPE volume inspect NAME", "a volume's description and labels", "Volumes",

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.3 (2026-11-30, provisional)
+
+The user's answer of 2026-11-30 to what NL 6 left open ("Keep it until answered"), on liminal-libs 1.111.1. Needs
+nothing new: the suite also holds on liminal-libs 1.111.0 and 1.110.1, where the new tests are skipped.
+
+- **An update keeps the older `...-previous` until its new container has answered.** liminal-libs 1.111.1 removes it
+  only then, since the Windows engine keeps the container an update sets aside under `...-before`, as Docker's: an
+  update whose new container never answers keeps it, and a Roll back… goes back to it. The plugin's code did not
+  change (its runtime is built on the library's DockerRuntime). Its card's `docker rename` said `...-previous` at once,
+  as before liminal-libs 1.111.0; it says `...-before` until the new one has answered, and when the older one goes.
+- Tests: while a second update's new container is waited for, all three containers are there, and the older one is
+  removed only once the new one has answered; a second update whose new container never answers keeps it, and the
+  Roll back… goes back to it (both skipped before liminal-libs 1.111.1); the card says it. Taken out once each, the
+  card's words and the library's two pieces fail one of them (3 of 3).
+
 ## 0.3.2 (2026-11-27)
 
 One finding of the review of 2026-11-26 (item 14; plugins-os-ai P2-3), a P2. No new requirement.

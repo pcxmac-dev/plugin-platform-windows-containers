@@ -109,7 +109,9 @@ the containers and then starts the service again as it was. A backup is kept onl
 not is deleted, and the update stops before anything of the service is touched. Each container an update makes names
 the backup that update made (the label `liminal.backup`, handed to docker.exe as every label of Liminal's): liminal-libs
 1.111.0 puts back exactly that one (the user, 2026-11-30: "Label with its backup"), never a newer whole backup a later
-update made before it failed.
+update made before it failed. An update sets the current container aside as `...-before` until its new one has
+answered, and keeps the older `...-previous` until then (liminal-libs 1.111.1; the user, 2026-11-30: "Keep it until
+answered"): an update that fails leaves it to go back to.
 
 ## Its API
 

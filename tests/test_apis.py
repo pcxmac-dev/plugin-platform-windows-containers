@@ -132,6 +132,15 @@ def test_the_cards_name_every_command_and_cmdlet_the_plugin_runs_and_no_other(fo
     assert not any(c.costs for a in wc.MACHINE.apis for c in a.calls)
 
 
+def test_the_card_says_the_older_previous_is_removed_only_once_the_new_container_has_answered():
+    """liminal-libs 1.111.1 (the user, 2026-11-30: "Keep it until answered"): an update sets the current container
+    aside as ...-before until its new one has answered, and removes the older ...-previous only then: said where the
+    card names the rename (it said ...-previous at once, as before liminal-libs 1.111.0)."""
+    call = next(c for c in card(cards.DOCKER).used if " rename " in f" {c.name} ")
+    assert "...-before until its new one has answered" in call.used
+    assert "the older ...-previous removed only then" in call.used
+
+
 def test_its_facts_say_what_it_learned_and_ask_nothing(folder):
     assert wc.WindowsContainersPlugin(system="win32").api_facts() == {}  # nothing read yet: nothing asked
     p, fake = plugin(FakeWindows(nerdctl=True, rights=True), folder=folder)

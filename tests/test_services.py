@@ -1134,3 +1134,58 @@ def test_the_runner_hands_a_backups_file_to_docker_exe_and_never_reads_it(monkey
     given.clear()
     p._service_command([DOCKER], 5)
     assert "source" not in given
+
+
+# -- 0.3.6 (T37d; the T37c review's M2): a container's standard error streamed into a file of its own -----------------
+def test_the_service_runner_writes_a_commands_errors_to_the_file_err_names(monkeypatch, tmp_path):
+    """With `out` and `err`, docker.exe's output and errors go to their own files as they come (the library streams a
+    container's log through two pipes): nothing held here, its errors answered "". Undone (no `err`), its errors are
+    held whole and given back."""
+    seen = {}
+
+    def run(args, **kw):
+        seen.update(kw)
+        kw["stdout"].write(b"2026-12-04T10:00:00Z out\n")
+        kw["stderr"].write(b"2026-12-04T10:00:01Z err\n")
+        return subprocess.CompletedProcess(args, 0, None, None)
+    monkeypatch.setattr(subprocess, "run", run)
+    out, err = tmp_path / "out", tmp_path / "err"
+    got = services.service_run([DOCKER, "-H", PIPE, "logs", "--timestamps", "c"], 5, binary=True, out=str(out),
+                               err=str(err))
+    assert got == (0, b"", "") and seen["stderr"] is not subprocess.PIPE
+    assert out.read_bytes() == b"2026-12-04T10:00:00Z out\n" and err.read_bytes() == b"2026-12-04T10:00:01Z err\n"
+
+
+@pytest.mark.parametrize("runner_takes_err", [True, False])
+def test_a_removal_keeps_the_containers_errors_through_its_own_pipe(tmp_path, runner_takes_err):
+    """The plugin's runner takes `err=`, so the library's DockerRuntime hands it a pipe for the container's standard
+    error (never given back whole); a service runner (a test's) that does not take it has its errors written there
+    once it answered. Either way the kept log holds them, after a line that says so. Undone (no `err=`), the library
+    reads the plugin's runner as one that gives errors back whole."""
+    from liminal_libs.machines.dockerruntime import DockerRuntime
+
+    if not hasattr(DockerRuntime, "_takes"):
+        pytest.skip("liminal-libs older than 1.116.4 streams no log: it asks no err=")
+
+    w = World(tmp_path)
+    if runner_takes_err:
+        fake = w.fake
+        w.plugin._service_runner = (lambda argv, timeout, stdin=None, env=None, binary=False, out=None, source=None,
+                                    err=None: standins.FakeDocker.__call__(fake, argv, timeout, stdin=stdin, env=env,
+                                                                           binary=binary, out=out, err=err))
+    assert DockerRuntime(["docker"], w.plugin._service_command)._takes("err")
+    w.grant()
+    _, end = w.carry("install", spec(), target="docker_engine")
+    assert end["ok"], end
+    w.fake.logs[CONTROLLER] = ["2026-12-04T10:00:00Z started"]
+    w.fake.err_logs[CONTROLLER] = ["2026-12-04T10:00:01Z a warning"]
+    _, end = w.carry("remove")
+    assert end["ok"], end
+    (kept,) = (tmp_path / "logs" / "containers").glob(f"{CONTROLLER}.*.log")
+    stream, sections = "output", {"output": [], "error": []}  # (the two pipes are read on threads of their own)
+    for line in kept.read_text(encoding="utf-8").splitlines():
+        if line.startswith(f"--- {CONTROLLER}: its standard "):
+            stream = line.split()[-2]
+        else:
+            sections[stream].append(line)
+    assert sections == {"output": ["2026-12-04T10:00:00Z started"], "error": ["2026-12-04T10:00:01Z a warning"]}

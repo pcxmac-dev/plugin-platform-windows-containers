@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.5 (2026-12-04)
+
+The API card names the whole log a service's container leaves (T37; liminal-libs 1.115.1, T47 review M4; the user:
+"Keep all logs until an agent analyzes them"). The services' runtime is the library's `DockerRuntime` at the engine's
+pipe, and since liminal-libs 1.115.1 it reads `docker -H PIPE logs --timestamps NAME` (all of it, no `--tail`) before a
+service's container is removed, kept in a new file in the platform's `logs/containers` folder, secrets masked: the
+Docker card now names that read on its own, beside the last lines' `logs --tail N --timestamps`. The plugin's own code
+is unchanged; with an older library the read is not made and its test is skipped.
+
+- `test_the_card_names_the_whole_log_kept_before_a_container_is_removed`: the service flow reads a container's whole
+  log at its pipe before it removes that container, and the card names the read with what it is for (fails without the
+  card's call).
+
 ## 0.3.4 (2026-12-01)
 
 What it needs of a machine, said for the platform (Monday list item 19, part two; the user, 2026-11-18: a plugin whose

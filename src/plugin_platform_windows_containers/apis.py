@@ -174,6 +174,12 @@ DOCKER_ON_WINDOWS = Api(
              used="a service's readable file (its spec names it; Jenkins' unlock password), for its own plugin alone"),
         Call("docker -H PIPE logs --tail N --timestamps NAME", "a container's output", "Containers",
              docs=_CLI + "container/logs/", used="a service's last lines, for the page or its own plugin, secrets masked"),
+        Call("docker -H PIPE logs --timestamps NAME", "all of a container's output and errors, each line with its "
+             "stamp",
+             "Containers", docs=_CLI + "container/logs/",
+             used=("0.3.5 (liminal-libs 1.115.1, T47 review M4): a service's container's whole log, read before the "
+                   "container is removed and kept in a new file in the platform's logs/containers folder, secrets "
+                   "masked (removing a container deletes the engine's log of it)")),
         Call("docker -H PIPE ps -a --no-trunc --filter label=liminal=service -q", "Liminal's services' containers",
              "Containers", docs=_CLI + "container/ls/", used="Liminal's services read back from their labels"),
         Call("docker -H PIPE inspect --type container NAME", "a container's whole description (GET /containers/{id}/json)",

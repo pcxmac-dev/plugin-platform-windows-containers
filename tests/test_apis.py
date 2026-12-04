@@ -12,6 +12,7 @@ import re
 import pytest
 
 import plugin_platform_windows_containers as wc
+from liminal_libs.machines.dockerruntime import DockerRuntime
 from liminal_libs.sources import apis as A
 from liminal_libs.sources.conformance import problems
 from plugin_platform_windows_containers import apis as cards
@@ -139,6 +140,34 @@ def test_the_card_says_the_older_previous_is_removed_only_once_the_new_container
     call = next(c for c in card(cards.DOCKER).used if " rename " in f" {c.name} ")
     assert "...-before until its new one has answered" in call.used
     assert "the older ...-previous removed only then" in call.used
+
+
+def _bare(argv) -> list[str]:
+    """A docker.exe command's words, its pipe (-H PIPE) left out."""
+    words = list(argv[1:])
+    if "-H" in words:
+        i = words.index("-H")
+        words = words[:i] + words[i + 2:]
+    return words
+
+
+@pytest.mark.skipif(not hasattr(DockerRuntime, "full_logs"),
+                    reason="liminal-libs before 1.115.1 keeps no container's log")
+def test_the_card_names_the_whole_log_kept_before_a_container_is_removed(tmp_path):
+    """0.3.5 (liminal-libs 1.115.1, T47 review M4; the user: "Keep all logs until an agent analyzes them"): a service's
+    container's whole log is read at its pipe (docker logs --timestamps, no --tail) before the container is removed:
+    the card names that read on its own, with what it is for, and the read is made where the service flow removes a
+    container."""
+    from test_services import service_flow
+
+    calls = [_bare(c["argv"]) for c in service_flow(tmp_path).calls]
+    whole = [i for i, w in enumerate(calls) if w[:1] == ["logs"] and "--timestamps" in w and "--tail" not in w]
+    assert whole, "the service flow read no container's whole log"
+    removed = [i for i, w in enumerate(calls) if w[:1] == ["rm"]]
+    assert any(w < r and calls[w][-1] == calls[r][-1] for w in whole for r in removed)  # read first, of that container
+    call = next((c for c in card(cards.DOCKER).used if c.name == "docker -H PIPE logs --timestamps NAME"), None)
+    assert call is not None and not call.writes, "the card does not name the whole log's read"
+    assert "before the container is removed" in call.used and "1.115.1" in call.used
 
 
 def test_its_facts_say_what_it_learned_and_ask_nothing(folder):

@@ -1189,3 +1189,17 @@ def test_a_removal_keeps_the_containers_errors_through_its_own_pipe(tmp_path, ru
         else:
             sections[stream].append(line)
     assert sections == {"output": ["2026-12-04T10:00:00Z started"], "error": ["2026-12-04T10:00:01Z a warning"]}
+
+
+def test_the_plugins_own_runner_hands_err_to_service_run(monkeypatch):
+    """0.3.6 (T37d; the T37c review's M2): with no stand-in runner, the plugin's service command hands `err` on to
+    service_run (nothing run here: service_run is a stand-in). Undone, the errors come back whole."""
+    import types
+
+    from plugin_platform_windows_containers import WindowsContainersPlugin, services
+
+    seen = {}
+    monkeypatch.setattr(services, "service_run", lambda argv, timeout, **kw: seen.update(kw) or (0, b"", ""))
+    bare = types.SimpleNamespace(_service_runner=None)
+    got = WindowsContainersPlugin._service_command(bare, ["docker", "logs", "c"], 5, binary=True, out="o", err="e")
+    assert got == (0, b"", "") and seen["out"] == "o" and seen["err"] == "e"

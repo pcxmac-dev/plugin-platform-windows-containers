@@ -590,3 +590,17 @@ def test_the_command_line_drives_the_same_hooks(folder):
     off, _ = plugin(FakeWindows(engine="none", sandbox=None, features_on=False, docker=False))
     assert cli.main(["images"], plugin=off, out=said.append, err=told.append) == 1 and told[-1].startswith("failed: Windows containers")
     assert cli.main(["status"], plugin=plugin(system="linux")[0], out=said.append, err=told.append) == 1
+
+
+def test_its_library_floor_is_the_one_that_reads_two_pipes_as_it_counts_them():
+    """The T37d review's m3: its runner takes `err=`, which liminal-libs 1.116.4 asks for too, but only 1.116.5 counts
+    the turns two pipes take in the room it asks and masks docker's words before it cuts them; so 1.116.5 is its
+    floor. Undone (the floor it had), an install beside 1.116.4 is let through."""
+    import re
+    import tomllib
+    from pathlib import Path
+
+    project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
+    (floor,) = [d for d in project["project"]["dependencies"] if d.startswith("liminal-libs")]
+    got = tuple(int(x) for x in re.search(r">=\s*([\d.]+)", floor).group(1).split("."))
+    assert got >= (1, 116, 5), floor
